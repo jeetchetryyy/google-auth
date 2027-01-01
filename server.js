@@ -261,6 +261,12 @@ if (process.env.NODE_ENV !== "production") {
   app.get("/api/debug/cache", (_req, res) => res.json({ keys: cache.keys(), stats: cache.getStats() }));
 }
 
+// ---- dev JWT routes (parallel track, off by default) ----
+if (process.env.ENABLE_DEV_ROUTES === "true") {
+  app.use("/dev/jwt", require("./server/routes/dev-jwt"));
+  console.log("⚠️  Dev JWT routes enabled at /dev/jwt");
+}
+
 // ---- SuperTokens error handler (must be last) ----
 app.use(errorHandler());
 
