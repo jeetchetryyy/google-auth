@@ -32,7 +32,6 @@ console.log("SuperTokens initialized");
 app.use(express.json({ limit: "100kb" }));
 
 // ---- JSON parse error handler ----
-// MUST be right after express.json() and before routes/middleware that parse bodies.
 app.use((err, req, res, next) => {
   if (
     err &&
@@ -58,7 +57,7 @@ app.get("/", (_req, res) => res.redirect("/public/auth/login.html"));
 const mongoUri = process.env.MONGODB_URI || "";
 const isSrv = mongoUri.startsWith("mongodb+srv://");
 
-let usersCol, onboardingCol;
+let usersCol, onboardingCol, refreshTokensCol;
 let client = null;
 
 function makeClient() {
@@ -97,6 +96,9 @@ async function ensureIndexes() {
   await usersCol.createIndex({ supertokensUserId: 1 }, { unique: true });
   await onboardingCol.createIndex({ supertokensUserId: 1 }, { unique: true });
   await onboardingCol.createIndex({ updatedAt: -1 });
+  await refreshTokensCol.createIndex({ tokenHash: 1 }, { unique: true });
+  await refreshTokensCol.createIndex({ familyId: 1 });
+  await refreshTokensCol.createIndex({ expiresAt: 1 }, { expireAfterSeconds: 0 });
   console.log("Mongo indexes ensured");
 }
 
@@ -261,14 +263,16 @@ if (process.env.NODE_ENV !== "production") {
   app.get("/api/debug/cache", (_req, res) => res.json({ keys: cache.keys(), stats: cache.getStats() }));
 }
 
-// ---- dev JWT routes (parallel track, off by default) ----
+// ---- dev routes (parallel track, off by default) ----
 if (process.env.ENABLE_DEV_ROUTES === "true") {
   app.use("/dev/jwt", require("./server/routes/dev-jwt"));
   console.log("⚠️  Dev JWT routes enabled at /dev/jwt");
 }
 
+
+
+
 // ---- SuperTokens error handler (must be last) ----
-app.use(errorHandler());
 
 async function startServer() {
   try {
@@ -276,7 +280,18 @@ async function startServer() {
     const db = client.db("google_auth");
     usersCol = db.collection("users");
     onboardingCol = db.collection("onboarding");
+    refreshTokensCol = db.collection("refresh_tokens");
     await ensureIndexes();
+
+    // Mount dev auth routes now that refreshTokensCol is ready
+    if (process.env.ENABLE_DEV_ROUTES === "true") {
+      const createDevAuth = require("./server/routes/dev-auth");
+      app.use("/dev/auth", createDevAuth(refreshTokensCol));
+      console.log("⚠️  Dev Auth routes enabled at /dev/auth");
+    }
+
+    // SuperTokens error handler — must be registered after all routes
+    app.use(errorHandler());
 
     const PORT = process.env.PORT || 3000;
     app.listen(PORT, () => {
